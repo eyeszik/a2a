@@ -20,7 +20,7 @@ class Event(BaseModel):
   id: str
   actor: str = ""
   # TODO: Extend to support internal concepts for models, like function calls.
-  content: Message
+  content: Message | dict[str, Any]
   timestamp: float
 
 class SendMessageRequest(JSONRPCRequest):
