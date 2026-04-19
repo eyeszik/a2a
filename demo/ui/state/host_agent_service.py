@@ -193,13 +193,22 @@ def convert_task_to_state(task: Task) -> StateTask:
   )
 
 def convert_event_to_state(event: Event) -> StateEvent:
-  return StateEvent(
-      conversation_id=extract_message_conversation(event.content),
-      actor=event.actor,
-      role=event.content.role,
-      id=event.id,
-      content=extract_content(event.content.parts),
-  )
+  if isinstance(event.content, dict):
+    return StateEvent(
+        conversation_id=event.content.get('conversation_id', ''),
+        actor=event.actor,
+        role="system",
+        id=event.id,
+        content=[(str(event.content), "application/json")],
+    )
+  else:
+    return StateEvent(
+        conversation_id=extract_message_conversation(event.content),
+        actor=event.actor,
+        role=event.content.role,
+        id=event.id,
+        content=extract_content(event.content.parts),
+    )
 
 def extract_content(message_parts: list[Part]) -> list[Tuple[str | dict[str, Any], str]]:
   parts = []
