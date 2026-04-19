@@ -34,6 +34,7 @@ import {
   TaskStatusUpdateEvent,
   TaskArtifactUpdateEvent,
 } from "../schema.js";
+import { AgentCardSchema } from "./agentCardSchema.js";
 
 // Simple error class for client-side representation of JSON-RPC errors
 class RpcError extends Error {
@@ -376,8 +377,15 @@ export class A2AClient {
       }
 
       const card = await response.json();
-      // TODO: Add validation using a Zod schema or similar if available
-      this.cachedAgentCard = card as AgentCard;
+
+      const validationResult = AgentCardSchema.safeParse(card);
+      if (!validationResult.success) {
+        throw new Error(
+          `Invalid agent card received from ${cardUrl}: ${validationResult.error.message}`
+        );
+      }
+
+      this.cachedAgentCard = validationResult.data as AgentCard;
       return this.cachedAgentCard;
     } catch (error) {
       console.error("Failed to fetch or parse agent card:", error);
