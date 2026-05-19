@@ -37,7 +37,7 @@ class FormElement:
     "date-picker",
   ] = "text"
   required: bool = False
-  formDetails: dict[str, str] = dataclasses.field(default_factory=dict)
+  formDetails: dict[str, Any] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -148,17 +148,31 @@ def make_form_elements(form_info: dict[str, Any]) -> list[FormElement]:
   if 'form_data' in form_info and isinstance(form_info['form_data'], dict):
     for field, value in form_info['form_data'].items():
       fields[field]['value'] = value
+  FORM_DETAILS_KEYS = {
+      "required", "pattern", "minLength", "maxLength", "minimum", "maximum",
+      "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minItems",
+      "maxItems", "minProperties", "maxProperties", "enum", "const",
+      "default", "examples", "format", "description", "helpText", "placeholder",
+  }
+
   # Now convert the dictionary to FormElements
   elements = []
   for key, info in fields.items():
+    form_details = {}
+    for k in FORM_DETAILS_KEYS:
+      if k in info:
+        val = info[k]
+        # Omit None, empty strings, and empty containers
+        if val is not None and val != "" and val != [] and val != {}:
+          form_details[k] = val
+
     elements.append(FormElement(
         name=key,
-        label=info['title'] if 'title' in info else key,
-        value=info['value'] if 'value' in info else "",
-        required=info['required'] if 'required' in info else False,
-        formType=info['format'] if 'format' in info else "text",
-        # TODO more details for input like validation rules
-        formDetails={},
+        label=info.get('title', key),
+        value=info.get('value', ""),
+        required=info.get('required', False),
+        formType=info.get('format', "text"),
+        formDetails=form_details,
     ))
   return elements
 
@@ -270,7 +284,7 @@ async def cancel_form(e: me.ClickEvent):
           'message_id': message_id,
       },
   )
-  response = await SendMessage(request)
+  await SendMessage(request)
 
 async def send_response(id: str, state: State, app_state: AppState):
   message_id = str(uuid.uuid4())
@@ -286,7 +300,7 @@ async def send_response(id: str, state: State, app_state: AppState):
           'message_id': message_id,
       }
   )
-  response = await SendMessage(request)
+  await SendMessage(request)
 
 async def submit_form(e: me.ClickEvent):
   try:
