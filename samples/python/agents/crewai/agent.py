@@ -5,12 +5,14 @@ Handles the agents and also presents the tools required.
 
 import asyncio
 import base64
-import collections
+from datetime import datetime, timezone
 from io import BytesIO
+import logging
 import os
 import re
-from typing import Any, AsyncIterable, Dict, List
+from typing import Any, AsyncIterable, Dict
 from uuid import uuid4
+
 from common.utils.in_memory_cache import InMemoryCache
 from crewai import Agent, Crew, LLM, Task
 from crewai.process import Process
@@ -18,14 +20,14 @@ from crewai.tools import tool
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
-import logging
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
+
 class Imagedata(BaseModel):
-  """Represents image data.
+  """Represents image data and lineage metadata.
 
   Attributes:
     id: Unique identifier for the image.
@@ -33,6 +35,9 @@ class Imagedata(BaseModel):
     mime_type: MIME type of the image.
     bytes: Base64 encoded image data.
     error: Error message if there was an issue with the image.
+    created_at: ISO-8601 UTC timestamp for when the image was cached.
+    parent_artifact_file_id: Source image id used to generate this image.
+    source_prompt: Prompt used to generate or modify the image.
   """
 
   id: str | None = None
@@ -40,6 +45,65 @@ class Imagedata(BaseModel):
   mime_type: str | None = None
   bytes: str | None = None
   error: str | None = None
+  created_at: str | None = None
+  parent_artifact_file_id: str | None = None
+  source_prompt: str | None = None
+
+
+class SessionMemory(BaseModel):
+  """Tracks image artifacts and explicit history for a single session."""
+
+  images: dict[str, Imagedata] = Field(default_factory=dict)
+  history: list[str] = Field(default_factory=list)
+
+  @classmethod
+  def from_cache(cls, cached_data: Any) -> "SessionMemory":
+    """Build SessionMemory from current or legacy cache data."""
+    if cached_data is None:
+      return cls()
+
+    if isinstance(cached_data, cls):
+      return cached_data
+
+    if isinstance(cached_data, dict):
+      if "images" in cached_data:
+        images = cached_data.get("images") or {}
+        history = cached_data.get("history") or list(images.keys())
+        return cls(images=images, history=history)
+
+      memory = cls()
+      for image_id, image_data in cached_data.items():
+        if isinstance(image_data, Imagedata):
+          memory.add_image(image_data, image_id=image_id)
+      return memory
+
+    logger.warning("Unsupported session cache payload type: %s", type(cached_data))
+    return cls()
+
+  def add_image(self, image_data: Imagedata, image_id: str | None = None) -> None:
+    """Store image data and update explicit session history."""
+    resolved_image_id = image_id or image_data.id
+    if not resolved_image_id:
+      raise ValueError("Image data must have an id before being cached")
+
+    image_data.id = resolved_image_id
+    self.images[resolved_image_id] = image_data
+    if resolved_image_id in self.history:
+      self.history.remove(resolved_image_id)
+    self.history.append(resolved_image_id)
+
+  def get_image(self, image_id: str) -> Imagedata | None:
+    """Return an image by id."""
+    return self.images.get(image_id)
+
+  def get_latest_image(self) -> Imagedata | None:
+    """Return the latest image based on explicit history, not dict order."""
+    for image_id in reversed(self.history):
+      image_data = self.images.get(image_id)
+      if image_data is not None:
+        return image_data
+    return None
+
 
 def get_api_key() -> str:
   """Helper method to handle API Key."""
@@ -63,33 +127,29 @@ def generate_image_tool(prompt: str, session_id: str, artifact_file_id: str = No
   )
 
   ref_image = None
+  ref_image_data = None
   logger.info(f"Session id {session_id}")
   print(f"Session id {session_id}")
 
-  # TODO (rvelicheti) - Change convoluted memory handling logic to a better
-  # version.
-  # Get the image from the cache and send it back to the model.
-  # Assuming the last version of the generated image is applicable.
-  # Convert to PIL Image so the context sent to the LLM is not overloaded
-  try:
-    ref_image_data = None
-    # image_id = session_cache[session_id][-1]
-    session_image_data = cache.get(session_id)
-    if artifact_file_id:
-      try:
-        ref_image_data = session_image_data[artifact_file_id]
-        logger.info(f"Found reference image in prompt input")
-      except Exception as e:
-        ref_image_data = None
-    if not ref_image_data:
-      # Insertion order is maintained from python 3.7
-      latest_image_key = list(session_image_data.keys())[-1]
-      ref_image_data = session_image_data[latest_image_key]
+  session_memory = SessionMemory.from_cache(cache.get(session_id))
 
-    ref_bytes = base64.b64decode(ref_image_data.bytes)
-    ref_image = Image.open(BytesIO(ref_bytes))
-  except Exception as e:
-    ref_image = None
+  if artifact_file_id:
+    ref_image_data = session_memory.get_image(artifact_file_id)
+    if ref_image_data is None:
+      raise ValueError(
+          f"Reference image '{artifact_file_id}' was not found for session '{session_id}'."
+      )
+    logger.info("Found reference image in prompt input")
+  else:
+    ref_image_data = session_memory.get_latest_image()
+
+  if ref_image_data and ref_image_data.bytes:
+    try:
+      ref_bytes = base64.b64decode(ref_image_data.bytes)
+      ref_image = Image.open(BytesIO(ref_bytes))
+    except Exception as e:
+      logger.error(f"Error loading reference image {e}")
+      ref_image = None
 
   if ref_image:
     contents = [text_input, ref_image]
@@ -115,14 +175,12 @@ def generate_image_tool(prompt: str, session_id: str, artifact_file_id: str = No
             mime_type=part.inline_data.mime_type,
             name="generated_image.png",
             id=uuid4().hex,
+            created_at=datetime.now(timezone.utc).isoformat(),
+            parent_artifact_file_id=ref_image_data.id if ref_image_data else None,
+            source_prompt=prompt,
         )
-        session_data = cache.get(session_id)
-        if session_data is None:
-          # Session doesn't exist, create it with the new item
-          cache.set(session_id, {data.id: data})
-        else:
-          # Session exists, update the existing dictionary directly
-          session_data[data.id] = data
+        session_memory.add_image(data)
+        cache.set(session_id, session_memory)
 
         return data.id
       except Exception as e:
@@ -185,14 +243,14 @@ class ImageGenerationAgent:
         verbose=False,
     )
 
-  def extract_artifact_file_id(self, query):    
+  def extract_artifact_file_id(self, query):
     try:
       pattern = r'(?:id|artifact-file-id)\s+([0-9a-f]{32})'
       match = re.search(pattern, query)
 
       if match:
         return match.group(1)
-      else:        
+      else:
         return None
     except Exception as e:
       return None
@@ -203,7 +261,7 @@ class ImageGenerationAgent:
 
     inputs = {"user_prompt": query, "session_id": session_id, "artifact_file_id": artifact_file_id}
     logger.info(f"Inputs {inputs}")
-    print(f"Inputs {inputs}")    
+    print(f"Inputs {inputs}")
     response = self.image_crew.kickoff(inputs)
     return response
 
@@ -214,10 +272,10 @@ class ImageGenerationAgent:
   def get_image_data(self, session_id: str, image_key: str) -> Imagedata:
     """Return Imagedata given a key. This is a helper method from the agent."""
     cache = InMemoryCache()
-    session_data = cache.get(session_id)
-    try:
-      cache.get(session_id)
-      return session_data[image_key]
-    except KeyError:
-      logger.error(f"Error generating image")
-      return Imagedata(error="Error generating image, please try again.")
+    session_memory = SessionMemory.from_cache(cache.get(session_id))
+    image_data = session_memory.get_image(image_key)
+    if image_data:
+      return image_data
+
+    logger.error("Error generating image")
+    return Imagedata(error="Error generating image, please try again.")
