@@ -2,7 +2,7 @@ import asyncio
 import datetime
 import json
 import os
-from typing import Tuple, Optional, Any
+from typing import Tuple, Optional
 import uuid
 from service.types import Conversation, Event
 from common.types import (
@@ -13,7 +13,6 @@ from common.types import (
     TaskStatus,
     TaskStatusUpdateEvent,
     TaskArtifactUpdateEvent,
-    Artifact,
     AgentCard,
     DataPart,
     FilePart,
@@ -106,9 +105,30 @@ class ADKHostManager(ApplicationManager):
     )
 
   def create_conversation(self) -> Conversation:
-    session = self._session_service.create_session(
+    import inspect
+    import concurrent.futures
+
+    session_result = self._session_service.create_session(
         app_name=self.app_name,
         user_id=self.user_id)
+
+    if inspect.iscoroutine(session_result):
+        try:
+            asyncio.get_running_loop()
+            is_running = True
+        except RuntimeError:
+            is_running = False
+
+        if is_running:
+            # If we're already in a running loop, we can't use asyncio.run() directly.
+            # We must execute it in a thread to block synchronously.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                session = pool.submit(asyncio.run, session_result).result()
+        else:
+            session = asyncio.run(session_result)
+    else:
+        session = session_result
+
     conversation_id = session.id
     c = Conversation(conversation_id=conversation_id, is_active=True)
     self._conversations.append(c)
@@ -346,7 +366,7 @@ class ADKHostManager(ApplicationManager):
         current_task.artifacts.append(artifact)
       else:
         #this is a chunk of an artifact, stash it in temp store for assemling
-        if not task_update_event.id in self._artifact_chunks:
+        if task_update_event.id not in self._artifact_chunks:
               self._artifact_chunks[task_update_event.id] = {}
         self._artifact_chunks[task_update_event.id][artifact.index] = artifact
     else:
