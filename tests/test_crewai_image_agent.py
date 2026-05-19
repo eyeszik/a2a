@@ -1,13 +1,14 @@
 """Tests for the Image Generation Agent."""
 
 import base64
-from io import BytesIO
 import os
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import MagicMock
 from uuid import UUID
+
 from agents.crewai.agent import (
     ImageGenerationAgent,
     Imagedata,
+    SessionMemory,
     generate_image_tool,
     get_api_key,
 )
@@ -113,6 +114,31 @@ def test_get_api_key(mocker):
   mock_loader.assert_called_once()
 
 
+def test_session_memory_tracks_images_and_history_explicitly():
+  """Tests SessionMemory stores images and latest history deterministically."""
+  memory = SessionMemory()
+  first = Imagedata(id="first", bytes="Zmlyc3Q=")
+  second = Imagedata(id="second", bytes="c2Vjb25k")
+
+  memory.add_image(first)
+  memory.add_image(second)
+
+  assert memory.get_image("first") == first
+  assert memory.get_latest_image() == second
+  assert memory.history == ["first", "second"]
+
+
+def test_session_memory_loads_legacy_flat_dictionary():
+  """Tests SessionMemory can read the previous flat dictionary cache shape."""
+  legacy_image = Imagedata(id="legacy", bytes="bGVnYWN5")
+
+  memory = SessionMemory.from_cache({"legacy": legacy_image})
+
+  assert memory.get_image("legacy") == legacy_image
+  assert memory.get_latest_image() == legacy_image
+  assert memory.history == ["legacy"]
+
+
 def test_generate_image_tool_success_new_image(
     mocker, mock_genai_client, mock_cache
 ):
@@ -144,8 +170,12 @@ def test_generate_image_tool_success_new_image(
   assert call_kwargs["contents"] == expected_contents
 
   assert session_id in mock_cache["storage"]
-  assert test_uuid.hex in mock_cache["storage"][session_id]
-  cached_data = mock_cache["storage"][session_id][test_uuid.hex]
+  session_memory = mock_cache["storage"][session_id]
+  assert isinstance(session_memory, SessionMemory)
+  assert test_uuid.hex in session_memory.images
+  assert session_memory.history == [test_uuid.hex]
+
+  cached_data = session_memory.images[test_uuid.hex]
   assert isinstance(cached_data, Imagedata)
   assert cached_data.id == test_uuid.hex
   assert cached_data.mime_type == "image/png"
@@ -153,40 +183,40 @@ def test_generate_image_tool_success_new_image(
       "utf-8"
   )
   assert cached_data.name == "generated_image.png"
+  assert cached_data.created_at is not None
+  assert cached_data.parent_artifact_file_id is None
+  assert cached_data.source_prompt == prompt
 
 
-def test_generate_image_tool_success_with_ref_image(
+def test_generate_image_tool_success_with_latest_ref_image(
     mocker, mock_genai_client, mock_cache, mock_pil_image
 ):
-  """Tests the tool using a reference image from cache."""
+  """Tests the tool using the latest reference image from SessionMemory."""
   mock_uuid = mocker.patch("agents.crewai.agent.uuid4")
   test_uuid_new = UUID("abcdefabcdefabcdefabcdefabcdefab")
   mock_uuid.return_value = test_uuid_new
 
   session_id = "session_abc"
-  prompt = "Make the dog blue."
-  ref_image_id = "ref_img_001"
-  ref_image_bytes_b64 = base64.b64encode(b"previous_image_data").decode("utf-8")
+  prompt = "Make the latest dog blue."
+  first_image_id = "ref_img_001"
+  latest_image_id = "ref_img_002"
+  latest_image_bytes_b64 = base64.b64encode(b"latest_image_data").decode("utf-8")
 
   mock_cache["storage"].clear()
-  mock_cache["storage"][session_id] = {
-      ref_image_id: Imagedata(
-          id=ref_image_id,
-          name="dog.png",
-          mimeType="image/png",
-          bytes=ref_image_bytes_b64,
-      )
-  }
+  memory = SessionMemory()
+  memory.add_image(Imagedata(id=first_image_id, name="dog.png", mime_type="image/png", bytes="Zmlyc3Q="))
+  memory.add_image(Imagedata(id=latest_image_id, name="dog-latest.png", mime_type="image/png", bytes=latest_image_bytes_b64))
+  mock_cache["storage"][session_id] = memory
 
   mock_loader = mocker.patch(
       "agents.crewai.agent.base64.b64decode",
-      return_value=b"previous_image_data",
+      return_value=b"latest_image_data",
   )
 
   result_id = generate_image_tool.func(prompt, session_id)
 
   assert result_id == test_uuid_new.hex
-  mock_loader.assert_called_once_with(ref_image_bytes_b64)
+  mock_loader.assert_called_once_with(latest_image_bytes_b64)
   mock_pil_image["open"].assert_called_once()
   mock_genai_client["models"].generate_content.assert_called_once()
 
@@ -200,8 +230,61 @@ def test_generate_image_tool_success_with_ref_image(
   expected_contents = [expected_text_input, mock_pil_image["instance"]]
   assert call_kwargs["contents"] == expected_contents
 
-  assert test_uuid_new.hex in mock_cache["storage"][session_id]
-  assert len(mock_cache["storage"][session_id]) == 2
+  assert test_uuid_new.hex in memory.images
+  assert memory.history == [first_image_id, latest_image_id, test_uuid_new.hex]
+  assert memory.images[test_uuid_new.hex].parent_artifact_file_id == latest_image_id
+  assert memory.images[test_uuid_new.hex].source_prompt == prompt
+
+
+def test_generate_image_tool_success_with_explicit_ref_image(
+    mocker, mock_genai_client, mock_cache, mock_pil_image
+):
+  """Tests the tool using an explicit reference image id from SessionMemory."""
+  mock_uuid = mocker.patch("agents.crewai.agent.uuid4")
+  test_uuid_new = UUID("abcdefabcdefabcdefabcdefabcdefab")
+  mock_uuid.return_value = test_uuid_new
+
+  session_id = "session_explicit"
+  prompt = "Make the selected dog blue."
+  explicit_image_id = "ref_img_001"
+  latest_image_id = "ref_img_002"
+  explicit_image_bytes_b64 = base64.b64encode(b"explicit_image_data").decode("utf-8")
+
+  memory = SessionMemory()
+  memory.add_image(Imagedata(id=explicit_image_id, name="dog.png", mime_type="image/png", bytes=explicit_image_bytes_b64))
+  memory.add_image(Imagedata(id=latest_image_id, name="dog-latest.png", mime_type="image/png", bytes="bGF0ZXN0"))
+  mock_cache["storage"].clear()
+  mock_cache["storage"][session_id] = memory
+
+  mock_loader = mocker.patch(
+      "agents.crewai.agent.base64.b64decode",
+      return_value=b"explicit_image_data",
+  )
+
+  result_id = generate_image_tool.func(prompt, session_id, explicit_image_id)
+
+  assert result_id == test_uuid_new.hex
+  mock_loader.assert_called_once_with(explicit_image_bytes_b64)
+  mock_pil_image["open"].assert_called_once()
+  assert memory.images[test_uuid_new.hex].parent_artifact_file_id == explicit_image_id
+
+
+def test_generate_image_tool_explicit_ref_image_missing_raises(
+    mock_genai_client, mock_cache
+):
+  """Tests explicit artifact_file_id misses fail instead of falling back."""
+  session_id = "session_missing_ref"
+  existing_image_id = "existing_ref"
+  missing_image_id = "missing_ref"
+  memory = SessionMemory()
+  memory.add_image(Imagedata(id=existing_image_id, bytes="ZXhpc3Rpbmc="))
+  mock_cache["storage"].clear()
+  mock_cache["storage"][session_id] = memory
+
+  with pytest.raises(ValueError, match=f"Reference image '{missing_image_id}'"):
+    generate_image_tool.func("Modify this image.", session_id, missing_image_id)
+
+  mock_genai_client["models"].generate_content.assert_not_called()
 
 
 def test_generate_image_tool_empty_prompt(mocker):
@@ -253,14 +336,16 @@ def test_image_generation_agent_invoke(image_agent_instance):
 def test_image_generation_agent_get_image_data_found(
     image_agent_instance, mock_cache
 ):
-  """Tests get_image_data when the image is found in the cache."""
+  """Tests get_image_data when the image is found in SessionMemory."""
   session_id = "session_get_1"
   image_key = "img_key_found"
   expected_data = Imagedata(
-      id=image_key, name="found.png", mimeType="image/png", bytes="Zm91bmQ="
+      id=image_key, name="found.png", mime_type="image/png", bytes="Zm91bmQ="
   )
 
-  mock_cache["storage"][session_id] = {image_key: expected_data}
+  memory = SessionMemory()
+  memory.add_image(expected_data)
+  mock_cache["storage"][session_id] = memory
 
   result = image_agent_instance.get_image_data(session_id, image_key)
 
@@ -275,7 +360,9 @@ def test_image_generation_agent_get_image_data_not_found_key_missing(
   session_id = "session_get_2"
   image_key = "img_key_missing"
 
-  mock_cache["storage"][session_id] = {"other_key": Imagedata(id="other")}
+  memory = SessionMemory()
+  memory.add_image(Imagedata(id="other"))
+  mock_cache["storage"][session_id] = memory
 
   result = image_agent_instance.get_image_data(session_id, image_key)
 
