@@ -26,9 +26,7 @@ from .state import (
     StateTask,
     StateEvent
 )
-import asyncio
-import threading
-from common.types import Artifact, Message, Task, Part
+from common.types import Message, Task, Part
 
 server_url = "http://localhost:12000"
 

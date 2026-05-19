@@ -1,8 +1,7 @@
-import asyncio
 import datetime
 import json
 import os
-from typing import Tuple, Optional, Any
+from typing import Tuple, Optional
 import uuid
 from service.types import Conversation, Event
 from common.types import (
@@ -13,7 +12,6 @@ from common.types import (
     TaskStatus,
     TaskStatusUpdateEvent,
     TaskArtifactUpdateEvent,
-    Artifact,
     AgentCard,
     DataPart,
     FilePart,
@@ -346,7 +344,7 @@ class ADKHostManager(ApplicationManager):
         current_task.artifacts.append(artifact)
       else:
         #this is a chunk of an artifact, stash it in temp store for assemling
-        if not task_update_event.id in self._artifact_chunks:
+        if task_update_event.id not in self._artifact_chunks:
               self._artifact_chunks[task_update_event.id] = {}
         self._artifact_chunks[task_update_event.id][artifact.index] = artifact
     else:

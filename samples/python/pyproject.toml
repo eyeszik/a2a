@@ -5,8 +5,11 @@ description = "Agent2Agent samples"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "crewai>=0.95.0",
+    "google-genai>=1.11.0",
     "httpx>=0.28.1",
     "httpx-sse>=0.4.0",
+    "jsonschema>=4.23.0",
     "jwcrypto>=1.5.6",
     "pydantic>=2.10.6",
     "pyjwt>=2.10.1",

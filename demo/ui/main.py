@@ -3,9 +3,7 @@
 run:
   uv main.py
 """
-import asyncio
 import os
-import threading
 
 import mesop as me
 

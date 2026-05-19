@@ -3,7 +3,6 @@ import mesop.labs as mel
 
 from .side_nav import sidenav
 from .async_poller import async_poller, AsyncAction
-from .poller import polling_buttons
 
 from state.state import AppState
 from state.host_agent_service import UpdateAppState

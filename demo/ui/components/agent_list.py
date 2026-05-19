@@ -1,8 +1,6 @@
 import mesop as me
 import pandas as pd
-from typing import List, Tuple
 
-from state.state import AppState
 from state.agent_state import AgentState
 from common.types import AgentCard
 
