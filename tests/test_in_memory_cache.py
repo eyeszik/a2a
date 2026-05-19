@@ -1,4 +1,5 @@
 """Test cases for the InMemoryCache utility"""
+
 import pytest
 import time
 import threading
@@ -9,6 +10,7 @@ from typing import List
 from common.utils.in_memory_cache import InMemoryCache
 
 # --- Fixtures ---
+
 
 @pytest.fixture(scope="function")
 def cache_instance():
@@ -21,9 +23,10 @@ def cache_instance():
     # Clear any state from previous tests
     instance.clear()
     yield instance
-    
+
 
 # --- Test Cases ---
+
 
 def test_singleton_instance(cache_instance):
     """Verify that multiple calls to the constructor return the same instance."""
@@ -32,15 +35,20 @@ def test_singleton_instance(cache_instance):
     assert instance1 is instance2
     assert id(instance1) == id(instance2)
 
+
 def test_set_and_get_basic(cache_instance):
     """Test setting and retrieving a simple value."""
     cache_instance.set("key1", "value1")
     assert cache_instance.get("key1") == "value1"
 
+
 def test_get_non_existent_key(cache_instance):
     """Test retrieving a key that doesn't exist, expecting the default."""
     assert cache_instance.get("non_existent") is None
-    assert cache_instance.get("non_existent", default="default_value") == "default_value"
+    assert (
+        cache_instance.get("non_existent", default="default_value") == "default_value"
+    )
+
 
 def test_set_overwrite(cache_instance):
     """Test overwriting an existing key."""
@@ -48,6 +56,7 @@ def test_set_overwrite(cache_instance):
     assert cache_instance.get("key1") == "value1"
     cache_instance.set("key1", "value2")
     assert cache_instance.get("key1") == "value2"
+
 
 def test_delete_key(cache_instance):
     """Test deleting a key."""
@@ -57,10 +66,12 @@ def test_delete_key(cache_instance):
     assert deleted is True
     assert cache_instance.get("key_to_delete") is None
 
+
 def test_delete_non_existent_key(cache_instance):
     """Test deleting a key that doesn't exist."""
     deleted = cache_instance.delete("non_existent_to_delete")
     assert deleted is False
+
 
 def test_clear_cache(cache_instance):
     """Test clearing the entire cache."""
@@ -77,6 +88,7 @@ def test_clear_cache(cache_instance):
     assert not cache_instance._cache_data
     assert not cache_instance._ttl
 
+
 def test_ttl_expiration(cache_instance):
     """Test that a key expires after its TTL."""
     key = "ttl_key"
@@ -90,6 +102,7 @@ def test_ttl_expiration(cache_instance):
 
     assert cache_instance.get(key) is None  # Should have expired
 
+
 def test_ttl_does_not_expire_early(cache_instance):
     """Test that a key does not expire before its TTL."""
     key = "long_ttl_key"
@@ -98,7 +111,8 @@ def test_ttl_does_not_expire_early(cache_instance):
 
     cache_instance.set(key, value, ttl=ttl_seconds)
     time.sleep(0.1)  # Wait less than TTL
-    assert cache_instance.get(key) == value # Should still exist
+    assert cache_instance.get(key) == value  # Should still exist
+
 
 def test_ttl_set_no_ttl_removes_ttl(cache_instance):
     """Test that setting a key without TTL removes any existing TTL."""
@@ -112,12 +126,13 @@ def test_ttl_set_no_ttl_removes_ttl(cache_instance):
 
     # Overwrite without TTL
     cache_instance.set(key, value2)
-    assert cache_instance.get(key) == value2 # Value updated
+    assert cache_instance.get(key) == value2  # Value updated
 
-    time.sleep(ttl_seconds + 0.05) # Wait past original TTL
+    time.sleep(ttl_seconds + 0.05)  # Wait past original TTL
 
     # Should still exist because TTL was removed
     assert cache_instance.get(key) == value2
+
 
 def test_ttl_set_with_ttl_overwrites_no_ttl(cache_instance):
     """Test that setting a key with TTL overwrites a previous non-TTL entry."""
@@ -126,14 +141,14 @@ def test_ttl_set_with_ttl_overwrites_no_ttl(cache_instance):
     value2 = "expiring"
     ttl_seconds = 0.1
 
-    cache_instance.set(key, value1) # No TTL initially
+    cache_instance.set(key, value1)  # No TTL initially
     assert cache_instance.get(key) == value1
 
     # Overwrite with TTL
     cache_instance.set(key, value2, ttl=ttl_seconds)
-    assert cache_instance.get(key) == value2 # Value updated
+    assert cache_instance.get(key) == value2  # Value updated
 
-    time.sleep(ttl_seconds + 0.05) # Wait past new TTL
+    time.sleep(ttl_seconds + 0.05)  # Wait past new TTL
 
     # Should have expired
     assert cache_instance.get(key) is None
@@ -160,6 +175,7 @@ def test_different_data_types(cache_instance):
 
 # --- Thread Safety Tests ---
 
+
 def test_singleton_in_threads():
     """Verify singleton pattern holds when accessed from multiple threads."""
     instances: List[InMemoryCache] = []
@@ -180,6 +196,7 @@ def test_singleton_in_threads():
     for instance in instances:
         assert id(instance) == first_instance_id
 
+
 def test_concurrent_set_get_different_keys(cache_instance):
     """
     Test basic thread safety: multiple threads setting/getting *different* keys.
@@ -191,11 +208,10 @@ def test_concurrent_set_get_different_keys(cache_instance):
     def worker(key, value):
         cache_instance.set(key, value)
         retrieved = cache_instance.get(key)
-        assert retrieved == value # Assert within thread for immediate feedback
+        assert retrieved == value  # Assert within thread for immediate feedback
 
     threads = [
-        threading.Thread(target=worker, args=(k, v))
-        for k, v in keys_values.items()
+        threading.Thread(target=worker, args=(k, v)) for k, v in keys_values.items()
     ]
 
     for t in threads:
