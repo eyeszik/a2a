@@ -24,18 +24,18 @@ class InMemoryFakeAgentManager(ApplicationManager):
   the AgentServer. This acts as the service contract that the Mesop app
   uses to send messages to the agent and provide information for the frontend.
   """
-  _conversations: list[Conversation]
+  _conversations: dict[str, Conversation]
   _messages: list[Message]
-  _tasks: list[Task]
+  _tasks: dict[str, Task]
   _events: list[Event]
   _pending_message_ids: list[str]
   _next_message_idx: int
   _agents: list[AgentCard]
 
   def __init__(self):
-    self._conversations = []
+    self._conversations = {}
     self._messages = []
-    self._tasks = []
+    self._tasks = {}
     self._events = []
     self._pending_message_ids = []
     self._next_message_idx = 0
@@ -45,7 +45,7 @@ class InMemoryFakeAgentManager(ApplicationManager):
   def create_conversation(self) -> Conversation:
     conversation_id = str(uuid.uuid4())
     c = Conversation(conversation_id=conversation_id, is_active=True)
-    self._conversations.append(c)
+    self._conversations[conversation_id] = c
     return c
 
   def sanitize_message(self, message: Message) -> Message:
@@ -109,13 +109,10 @@ class InMemoryFakeAgentManager(ApplicationManager):
       self.update_task(task)
 
   def add_task(self, task: Task):
-    self._tasks.append(task)
+    self._tasks[task.id] = task
 
   def update_task(self, task: Task):
-    for i, t in enumerate(self._tasks):
-      if t.id == task.id:
-        self._tasks[i] = task
-        return
+    self._tasks[task.id] = task
 
   def add_event(self, event: Event):
     self._events.append(event)
@@ -131,16 +128,14 @@ class InMemoryFakeAgentManager(ApplicationManager):
   ) -> Optional[Conversation]:
     if not conversation_id:
       return None
-    return next(
-        filter(lambda c: c.conversation_id == conversation_id,
-               self._conversations), None)
+    return self._conversations.get(conversation_id)
 
   def get_pending_messages(self) -> list[Tuple[str,str]]:
     rval = []
     for message_id in self._pending_message_ids:
       if message_id in self._task_map:
         task_id = self._task_map[message_id]
-        task = next(filter(lambda x: x.id == task_id, self._tasks), None)
+        task = self._tasks.get(task_id)
         if not task:
           rval.append((message_id, ""))
         elif task.history and task.history[-1].parts:
@@ -168,11 +163,11 @@ class InMemoryFakeAgentManager(ApplicationManager):
 
   @property
   def conversations(self) -> list[Conversation]:
-    return self._conversations
+    return list(self._conversations.values())
 
   @property
   def tasks(self) -> list[Task]:
-    return self._tasks
+    return list(self._tasks.values())
 
   @property
   def events(self) -> list[Event]:
