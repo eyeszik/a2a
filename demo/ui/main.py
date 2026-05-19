@@ -3,9 +3,7 @@
 run:
   uv main.py
 """
-import asyncio
 import os
-import threading
 
 import mesop as me
 
@@ -23,6 +21,7 @@ from service.server.server import ConversationServer
 
 from fastapi import FastAPI, APIRouter
 from fastapi.middleware.wsgi import WSGIMiddleware
+from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -132,6 +131,17 @@ def task_page():
 
 # Setup the server global objects
 app = FastAPI()
+
+# Configure CORS
+origins = os.getenv("A2A_ALLOWED_ORIGINS", "*").split(",")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 router = APIRouter()
 agent_server = ConversationServer(router)
 app.include_router(router)
