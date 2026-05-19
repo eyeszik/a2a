@@ -7,10 +7,13 @@ from typing import List
 
 
 def are_modalities_compatible(
-    server_output_modes: List[str], client_output_modes: List[str]
+    server_output_modes: List[str] | None, client_output_modes: List[str] | None
 ):
     """Modalities are compatible if they are both non-empty
-    and there is at least one common element."""
+    and there is at least one common element.
+
+    If either is empty or None, they are considered compatible by default.
+    """
     if client_output_modes is None or len(client_output_modes) == 0:
         return True
 
