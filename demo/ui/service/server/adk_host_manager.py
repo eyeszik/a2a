@@ -1,8 +1,7 @@
-import asyncio
 import datetime
 import json
 import os
-from typing import Tuple, Optional, Any
+from typing import Tuple, Optional
 import uuid
 from service.types import Conversation, Event
 from common.types import (
@@ -13,7 +12,6 @@ from common.types import (
     TaskStatus,
     TaskStatusUpdateEvent,
     TaskArtifactUpdateEvent,
-    Artifact,
     AgentCard,
     DataPart,
     FilePart,
@@ -43,18 +41,18 @@ class ADKHostManager(ApplicationManager):
   the AgentServer. This acts as the service contract that the Mesop app
   uses to send messages to the agent and provide information for the frontend.
   """
-  _conversations: list[Conversation]
+  _conversations: dict[str, Conversation]
   _messages: list[Message]
-  _tasks: list[Task]
+  _tasks: dict[str, Task]
   _events: dict[str, Event]
   _pending_message_ids: list[str]
   _agents: list[AgentCard]
   _task_map: dict[str, str]
 
   def __init__(self, api_key: str = "", uses_vertex_ai: bool = False):
-    self._conversations = []
+    self._conversations = {}
     self._messages = []
-    self._tasks = []
+    self._tasks = {}
     self._events = {}
     self._pending_message_ids = []
     self._agents = []
@@ -111,7 +109,7 @@ class ADKHostManager(ApplicationManager):
         user_id=self.user_id)
     conversation_id = session.id
     c = Conversation(conversation_id=conversation_id, is_active=True)
-    self._conversations.append(c)
+    self._conversations[conversation_id] = c
     return c
 
   def sanitize_message(self, message: Message) -> Message:
@@ -149,7 +147,7 @@ class ADKHostManager(ApplicationManager):
         content=message,
         timestamp=datetime.datetime.utcnow().timestamp(),
     ))
-    final_event: GenAIEvent | None = None
+    final_event: ADKEvent | None = None
     # Determine if a task is to be resumed.
     session = self._session_service.get_session(
         app_name='A2A',
@@ -163,11 +161,7 @@ class ADKHostManager(ApplicationManager):
     last_message_id = get_last_message_id(message)
     if (last_message_id and
         last_message_id in self._task_map and
-        task_still_open(next(
-            filter(
-                lambda x: x.id == self._task_map[last_message_id],
-                self._tasks),
-            None))):
+        task_still_open(self._tasks.get(self._task_map[last_message_id]))):
           state_update['task_id'] = self._task_map[last_message_id]
     # Need to upsert session state now, only way is to append an event.
     self._session_service.append_event(session, ADKEvent(
@@ -211,13 +205,10 @@ class ADKHostManager(ApplicationManager):
     self._pending_message_ids.remove(message_id)
 
   def add_task(self, task: Task):
-    self._tasks.append(task)
+    self._tasks[task.id] = task
 
   def update_task(self, task: Task):
-    for i, t in enumerate(self._tasks):
-      if t.id == task.id:
-        self._tasks[i] = task
-        return
+    self._tasks[task.id] = task
 
   def task_callback(self, task: TaskCallbackArg, agent_card: AgentCard):
     self.emit_event(task, agent_card)
@@ -235,7 +226,7 @@ class ADKHostManager(ApplicationManager):
       self.update_task(current_task)
       return current_task
     # Otherwise this is a Task, either new or updated
-    elif not any(filter(lambda x: x.id == task.id, self._tasks)):
+    elif task.id not in self._tasks:
       self.attach_message_to_task(task.status.message, task.id)
       self.insert_id_trace(task.status.message)
       self.add_task(task)
@@ -317,7 +308,7 @@ class ADKHostManager(ApplicationManager):
       print("Message id already in history", get_message_id(task.status.message), task.history)
 
   def add_or_get_task(self, task: TaskCallbackArg):
-    current_task = next(filter(lambda x: x.id == task.id, self._tasks), None)
+    current_task = self._tasks.get(task.id)
     if not current_task:
       conversation_id = None
       if task.metadata and 'conversation_id' in task.metadata:
@@ -346,7 +337,7 @@ class ADKHostManager(ApplicationManager):
         current_task.artifacts.append(artifact)
       else:
         #this is a chunk of an artifact, stash it in temp store for assemling
-        if not task_update_event.id in self._artifact_chunks:
+        if task_update_event.id not in self._artifact_chunks:
               self._artifact_chunks[task_update_event.id] = {}
         self._artifact_chunks[task_update_event.id][artifact.index] = artifact
     else:
@@ -367,16 +358,14 @@ class ADKHostManager(ApplicationManager):
   ) -> Optional[Conversation]:
     if not conversation_id:
       return None
-    return next(
-        filter(lambda c: c.conversation_id == conversation_id,
-               self._conversations), None)
+    return self._conversations.get(conversation_id)
 
   def get_pending_messages(self) -> list[Tuple[str, str]]:
     rval = []
     for message_id in self._pending_message_ids:
       if message_id in self._task_map:
         task_id = self._task_map[message_id]
-        task = next(filter(lambda x: x.id == task_id, self._tasks), None)
+        task = self._tasks.get(task_id)
         if not task:
           rval.append((message_id, ""))
         elif task.history and task.history[-1].parts:
@@ -406,11 +395,11 @@ class ADKHostManager(ApplicationManager):
 
   @property
   def conversations(self) -> list[Conversation]:
-    return self._conversations
+    return list(self._conversations.values())
 
   @property
   def tasks(self) -> list[Task]:
-    return self._tasks
+    return list(self._tasks.values())
 
   @property
   def events(self) -> list[Event]:
@@ -430,7 +419,7 @@ class ADKHostManager(ApplicationManager):
               file_uri=part.uri,
               mime_type=part.mimeType
           ))
-        elif content_part.bytes:
+        elif part.bytes:
           parts.append(types.Part.from_bytes(
               data=part.bytes.encode('utf-8'),
               mime_type=part.mimeType)
@@ -453,7 +442,7 @@ class ADKHostManager(ApplicationManager):
         try:
           data = json.loads(part.text)
           parts.append(DataPart(data=data))
-        except:
+        except Exception:
           parts.append(TextPart(text=part.text))
       elif part.inline_data:
         parts.append(FilePart(
