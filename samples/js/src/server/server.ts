@@ -23,7 +23,7 @@ import {
 export interface A2AServerOptions {
   /** Task storage implementation. Defaults to InMemoryTaskStore. */
   taskStore?: TaskStore;
-  /** CORS configuration options or boolean/string. Defaults to allowing all origins. */
+  /** CORS configuration options or boolean/string. Defaults to false (disabled). */
   cors?: CorsOptions | boolean | string;
   /** Base path for the A2A endpoint. Defaults to '/'. */
   basePath?: string;
@@ -125,7 +125,7 @@ export class A2AServer {
   constructor(handler: TaskHandler, options: A2AServerOptions = {}) {
     this.taskHandler = handler;
     this.taskStore = options.taskStore ?? new InMemoryTaskStore();
-    this.corsOptions = options.cors ?? true; // Default to allow all
+    this.corsOptions = options.cors ?? false; // Default to disabled for security
     this.basePath = options.basePath ?? "/";
     if (options.card) this.card = options.card;
     // Ensure base path starts and ends with a slash if it's not just "/"
