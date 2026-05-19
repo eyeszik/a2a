@@ -1,5 +1,4 @@
 import unittest
-from unittest.mock import patch
 from common.types import (
     Task,
     TaskStatus,
@@ -15,7 +14,6 @@ from common.types import (
     JSONRPCResponse,
     TaskNotFoundError,
     TaskNotCancelableError,
-    PushNotificationNotSupportedError,
     UnsupportedOperationError,
     SendTaskStreamingResponse,
     GetTaskResponse,
@@ -35,7 +33,6 @@ from common.types import (
 )
 from common.server.task_manager import InMemoryTaskManager
 from typing import Union, AsyncIterable
-import httpx
 
 
 class TestTaskManager(InMemoryTaskManager):
@@ -123,8 +120,8 @@ class TestInMemoryTaskManager(unittest.IsolatedAsyncioTestCase):
 
     async def test_on_set_task_push_notification(self):
         task_send_params = TaskSendParams(
-                id="test_task", message=self.get_test_message(role="user")
-            )
+            id="test_task", message=self.get_test_message(role="user")
+        )
         await self.task_manager.upsert_task(task_send_params)
 
         request = SetTaskPushNotificationRequest(
@@ -137,21 +134,21 @@ class TestInMemoryTaskManager(unittest.IsolatedAsyncioTestCase):
             ),
         )
         response = await self.task_manager.on_set_task_push_notification(request)
-        self.assertIsInstance(response, SetTaskPushNotificationResponse)        
+        self.assertIsInstance(response, SetTaskPushNotificationResponse)
         self.assertIsInstance(response.result, TaskPushNotificationConfig)
 
     async def test_on_get_task_push_notification(self):
         task_send_params = TaskSendParams(
-                id="test_task", message=self.get_test_message(role="user")
-            )
+            id="test_task", message=self.get_test_message(role="user")
+        )
         await self.task_manager.upsert_task(task_send_params)
 
-        request = GetTaskPushNotificationRequest(id="1", params=TaskIdParams(id="test_task"))
+        request = GetTaskPushNotificationRequest(
+            id="1", params=TaskIdParams(id="test_task")
+        )
         response = await self.task_manager.on_get_task_push_notification(request)
         self.assertIsInstance(response, GetTaskPushNotificationResponse)
         assert response.result is None
-
-
 
     async def test_upsert_task_new(self):
         task_send_params = TaskSendParams(

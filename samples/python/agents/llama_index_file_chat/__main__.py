@@ -13,6 +13,7 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 @click.command()
 @click.option("--host", "host", default="localhost")
 @click.option("--port", "port", default=10010)
@@ -22,10 +23,12 @@ def main(host, port):
         if not os.getenv("GOOGLE_API_KEY"):
             raise MissingAPIKeyError("GOOGLE_API_KEY environment variable not set.")
         if not os.getenv("LLAMA_CLOUD_API_KEY"):
-            raise MissingAPIKeyError("LLAMA_CLOUD_API_KEY environment variable not set.")
+            raise MissingAPIKeyError(
+                "LLAMA_CLOUD_API_KEY environment variable not set."
+            )
 
         capabilities = AgentCapabilities(streaming=True, pushNotifications=True)
-        
+
         skill = AgentSkill(
             id="parse_and_chat",
             name="Parse and Chat",
@@ -50,17 +53,16 @@ def main(host, port):
         server = A2AServer(
             agent_card=agent_card,
             task_manager=LlamaIndexTaskManager(
-                agent=ParseAndChat(), 
-                notification_sender_auth=notification_sender_auth
+                agent=ParseAndChat(), notification_sender_auth=notification_sender_auth
             ),
             host=host,
             port=port,
         )
 
         server.app.add_route(
-            "/.well-known/jwks.json", 
+            "/.well-known/jwks.json",
             notification_sender_auth.handle_jwks_endpoint,
-            methods=["GET"]
+            methods=["GET"],
         )
 
         logger.info(f"Starting server on {host}:{port}")
