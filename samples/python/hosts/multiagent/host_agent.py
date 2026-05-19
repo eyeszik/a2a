@@ -1,16 +1,12 @@
-import sys
-import asyncio
-import functools
 import json
 import uuid
-import threading
-from typing import List, Optional, Callable
+from concurrent.futures import ThreadPoolExecutor
+from typing import List
 
 from google.genai import types
 import base64
 
 from google.adk import Agent
-from google.adk.agents.invocation_context import InvocationContext
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.tools.tool_context import ToolContext
@@ -28,7 +24,6 @@ from common.types import (
     TextPart,
     DataPart,
     Part,
-    TaskStatusUpdateEvent,
 )
 
 
@@ -47,9 +42,15 @@ class HostAgent:
     self.task_callback = task_callback
     self.remote_agent_connections: dict[str, RemoteAgentConnections] = {}
     self.cards: dict[str, AgentCard] = {}
-    for address in remote_agent_addresses:
+
+    def fetch_card(address: str) -> AgentCard:
       card_resolver = A2ACardResolver(address)
-      card = card_resolver.get_agent_card()
+      return card_resolver.get_agent_card()
+
+    with ThreadPoolExecutor() as executor:
+      remote_cards = list(executor.map(fetch_card, remote_agent_addresses))
+
+    for card in remote_cards:
       remote_connection = RemoteAgentConnections(card)
       self.remote_agent_connections[card.name] = remote_connection
       self.cards[card.name] = card
@@ -159,7 +160,6 @@ Current agent: {current_agent['active_agent']}
       raise ValueError(f"Agent {agent_name} not found")
     state = tool_context.state
     state['agent'] = agent_name
-    card = self.cards[agent_name]
     client = self.remote_agent_connections[agent_name]
     if not client:
       raise ValueError(f"Client not available for {agent_name}")
@@ -241,5 +241,5 @@ def convert_part(part: Part, tool_context: ToolContext):
     tool_context.actions.skip_summarization = True
     tool_context.actions.escalate = True
     return DataPart(data = {"artifact-file-id": file_id})
-  return f"Unknown type: {p.type}"
+  return f"Unknown type: {part.type}"
 
