@@ -8,6 +8,7 @@ from service.client.client import ConversationClient
 from service.types import (
     Conversation,
     Event,
+    FunctionCall,
     CreateConversationRequest,
     ListConversationRequest,
     SendMessageRequest,
@@ -26,9 +27,7 @@ from .state import (
     StateTask,
     StateEvent
 )
-import asyncio
-import threading
-from common.types import Artifact, Message, Task, Part
+from common.types import Message, Task, Part
 
 server_url = "http://localhost:12000"
 
@@ -193,7 +192,15 @@ def convert_task_to_state(task: Task) -> StateTask:
   )
 
 def convert_event_to_state(event: Event) -> StateEvent:
-  if isinstance(event.content, dict):
+  if isinstance(event.content, FunctionCall):
+    return StateEvent(
+        conversation_id='',  # FunctionCall itself doesn't carry conversation_id
+        actor=event.actor,
+        role="system",
+        id=event.id,
+        content=[(json.dumps(event.content.model_dump()), "application/json")],
+    )
+  elif isinstance(event.content, dict):
     return StateEvent(
         conversation_id=event.content.get('conversation_id', ''),
         actor=event.actor,

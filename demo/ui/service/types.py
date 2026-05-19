@@ -1,12 +1,8 @@
 from typing import Union, Any
 from pydantic import BaseModel, Field, TypeAdapter
-from typing import Literal, List, Annotated, Tuple
-from pydantic import model_validator, ConfigDict, field_serializer
-from uuid import uuid4
-from enum import Enum
-from typing_extensions import Self
+from typing import Literal, Annotated, Tuple
 
-from common.types import Message, Task, TaskStatus, Artifact, JSONRPCMessage, JSONRPCRequest, JSONRPCError, JSONRPCResponse, AgentCard
+from common.types import Message, Task, JSONRPCRequest, JSONRPCResponse, AgentCard
 
 
 class Conversation(BaseModel):
@@ -16,11 +12,19 @@ class Conversation(BaseModel):
   task_ids: list[str] = Field(default_factory=list)
   messages: list[Message] = Field(default_factory=list)
 
+class FunctionCall(BaseModel):
+  """Represents a model/tool function call emitted as an event."""
+
+  type: Literal["function_call"] = "function_call"
+  name: str
+  args: dict[str, Any] = Field(default_factory=dict)
+  call_id: str | None = None
+
 class Event(BaseModel):
   id: str
   actor: str = ""
   # TODO: Extend to support internal concepts for models, like function calls.
-  content: Message | dict[str, Any]
+  content: Message | FunctionCall | dict[str, Any]
   timestamp: float
 
 class SendMessageRequest(JSONRPCRequest):
