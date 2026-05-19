@@ -48,7 +48,7 @@ class AgentTaskManager(InMemoryTaskManager):
     ) -> tuple[TaskStatus, list[Artifact]]:
         """Parses the dictionary output from agent.invoke() into A2A TaskStatus and Artifacts."""
         is_task_complete = agent_outcome["is_task_complete"]
-        require_user_input = not is_task_complete
+        require_user_input = agent_outcome.get("require_user_input", not is_task_complete)
         data = agent_outcome.get("data", {})
         text_parts = agent_outcome.get("text_parts", [])
         print(f"Data: {data}")
