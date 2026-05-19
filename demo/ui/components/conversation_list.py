@@ -1,7 +1,6 @@
 import mesop as me
 import pandas as pd
 from typing import List
-import uuid
 
 from state.state import AppState
 from state.state import StateConversation

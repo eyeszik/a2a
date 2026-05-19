@@ -1,4 +1,3 @@
-import stat
 
 import mesop as me
 

@@ -1,6 +1,5 @@
 import httpx
-from httpx_sse import connect_sse
-from typing import Any, AsyncIterable
+from typing import Any
 from service.types import (
     CreateConversationRequest,
     CreateConversationResponse,
@@ -23,7 +22,6 @@ from service.types import (
     ListAgentResponse,
     AgentClientJSONError,
     JSONRPCRequest,
-    Conversation,
 )
 import json
 
